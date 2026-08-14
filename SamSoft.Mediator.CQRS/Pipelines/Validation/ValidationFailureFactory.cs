@@ -15,10 +15,11 @@ internal static class ValidationFailureFactory
                 : $"{e.PropertyName}: {e.ErrorMessage}"));
 
         var metadata = errors
-            .GroupBy(static e => e.PropertyName ?? string.Empty, StringComparer.Ordinal)
+            .GroupBy(static e => e.PropertyName, StringComparer.Ordinal)
             .ToDictionary(
                 static g => g.Key,
-                static g => (object?)g.Select(static e => e.ErrorMessage).ToArray(),
+                static object? (g) => 
+                    g.Select(static e => e.ErrorMessage).ToArray(),
                 StringComparer.Ordinal);
 
         var error = Error.Validation(

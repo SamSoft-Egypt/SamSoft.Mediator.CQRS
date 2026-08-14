@@ -19,7 +19,7 @@ public sealed class Mediator : IMediator
     {
     }
 
-    internal Mediator(IServiceProvider serviceProvider, INotificationPublisher publisher)
+    private Mediator(IServiceProvider serviceProvider, INotificationPublisher publisher)
     {
         _serviceProvider = serviceProvider ?? throw new ArgumentNullException(nameof(serviceProvider));
         _publisher = publisher ?? throw new ArgumentNullException(nameof(publisher));

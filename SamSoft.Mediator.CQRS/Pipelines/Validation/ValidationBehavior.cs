@@ -19,26 +19,26 @@ public sealed class ValidationBehavior<TRequest, TResponse>(IEnumerable<IValidat
         HandlerDelegate<TResponse> next,
         CancellationToken cancellationToken)
     {
-        if (validators is not null)
+        if (validators is null)
+            return await next(cancellationToken).ConfigureAwait(false);
+
+        // FluentValidation's ValidationContext is mutable and not thread-safe (shared Failures /
+        // RootContextData). Each parallel ValidateAsync must get its own context; reusing one
+        // causes duplicated errors and intermittent "collection was modified" failures.
+        var validationResults = await Task.WhenAll(
+                validators.Select(validator =>
+                    validator.ValidateAsync(new ValidationContext<TRequest>(request), cancellationToken)))
+            .ConfigureAwait(false);
+
+        var errors = validationResults
+            .Where(static result => !result.IsValid)
+            .SelectMany(static result => result.Errors)
+            .Select(static failure => new ValidationError(failure.PropertyName, failure.ErrorMessage))
+            .ToList();
+
+        if (errors.Count > 0)
         {
-            // FluentValidation's ValidationContext is mutable and not thread-safe (shared Failures /
-            // RootContextData). Each parallel ValidateAsync must get its own context; reusing one
-            // causes duplicated errors and intermittent "collection was modified" failures.
-            var validationResults = await Task.WhenAll(
-                    validators.Select(validator =>
-                        validator.ValidateAsync(new ValidationContext<TRequest>(request), cancellationToken)))
-                .ConfigureAwait(false);
-
-            var errors = validationResults
-                .Where(static result => !result.IsValid)
-                .SelectMany(static result => result.Errors)
-                .Select(static failure => new ValidationError(failure.PropertyName, failure.ErrorMessage))
-                .ToList();
-
-            if (errors.Count > 0)
-            {
-                return ValidationFailureFactory.Create<TResponse>(errors);
-            }
+            return ValidationFailureFactory.Create<TResponse>(errors);
         }
 
         return await next(cancellationToken).ConfigureAwait(false);
