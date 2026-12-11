@@ -240,7 +240,9 @@ public static class ServiceCollectionExtensions
                 types = ex.Types.Where(static t => t is not null).Cast<Type>().ToArray();
             }
 
-            foreach (var type in types)
+            // MetadataToken is declaration order in the compiled assembly: stable for a given build and
+            // independent of type names, so notification handler registration order is deterministic.
+            foreach (var type in types.OrderBy(static t => t.MetadataToken))
             {
                 if (type is { IsAbstract: false, IsInterface: false })
                 {

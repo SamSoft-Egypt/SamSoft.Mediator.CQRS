@@ -43,6 +43,8 @@
   <ItemGroup>
     <ProjectReference Include="..\SamSoft.Mediator.CQRS\SamSoft.Mediator.CQRS.csproj" />
     <ProjectReference Include="..\SamSoft.Mediator.CQRS.Tests.DuplicateHandlers\SamSoft.Mediator.CQRS.Tests.DuplicateHandlers.csproj" />
+    <ProjectReference Include="..\SamSoft.Mediator.CQRS.Tests.OrderingZeta\SamSoft.Mediator.CQRS.Tests.OrderingZeta.csproj" />
+    <ProjectReference Include="..\SamSoft.Mediator.CQRS.Tests.OrderingAlpha\SamSoft.Mediator.CQRS.Tests.OrderingAlpha.csproj" />
   </ItemGroup>
 
 </Project>

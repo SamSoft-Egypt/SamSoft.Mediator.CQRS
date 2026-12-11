@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SamSoft.Mediator.CQRS\SamSoft.Mediator.CQRS.csproj" />
+    <ProjectReference Include="..\SamSoft.Mediator.CQRS.Tests.OrderingZeta\SamSoft.Mediator.CQRS.Tests.OrderingZeta.csproj" />
+  </ItemGroup>
+</Project>

@@ -73,12 +73,13 @@ internal sealed class StrategyAwareNotificationPublisher(NotificationPublishStra
         INotification notification,
         CancellationToken cancellationToken)
     {
+        // Handlers in the group share a linked token: the first fault cancels the siblings.
+        using var groupCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var tasks = new List<Task>();
         foreach (var handler in handlerExecutors)
         {
-            // Capture synchronous throws so earlier handlers are still awaited and aggregated.
-            // Without this, a sync throw abandons already-started tasks (lost side effects / errors).
-            tasks.Add(InvokeHandler(handler, notification, cancellationToken));
+            // InvokeHandler captures synchronous throws so earlier handlers are still awaited and aggregated.
+            tasks.Add(InvokeHandler(handler, notification, groupCts));
         }
 
         if (tasks.Count == 0)
@@ -103,18 +104,14 @@ internal sealed class StrategyAwareNotificationPublisher(NotificationPublishStra
             }
         }
 
-        if (errors.Count > 0)
+        if (errors.Count == 1)
         {
-            if (canceled)
-            {
-                errors.Add(new OperationCanceledException(cancellationToken));
-            }
+            throw errors[0];
+        }
 
-            if (errors.Count == 1)
-            {
-                throw errors[0];
-            }
-
+        if (errors.Count > 1)
+        {
+            // Siblings canceled by the group token are a consequence of the faults, not extra errors.
             throw new AggregateException(errors);
         }
 
@@ -125,18 +122,19 @@ internal sealed class StrategyAwareNotificationPublisher(NotificationPublishStra
         }
     }
 
-    private static Task InvokeHandler(
+    private static async Task InvokeHandler(
         NotificationHandlerExecutor handler,
         INotification notification,
-        CancellationToken cancellationToken)
+        CancellationTokenSource groupCts)
     {
         try
         {
-            return handler.HandlerCallback(notification, cancellationToken);
+            await handler.HandlerCallback(notification, groupCts.Token).ConfigureAwait(false);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return Task.FromException(ex);
+            await groupCts.CancelAsync().ConfigureAwait(false);
+            throw;
         }
     }
 }
@@ -153,7 +151,8 @@ internal abstract class NotificationHandlerWrapper
 internal sealed class NotificationHandlerWrapperImplementation<TNotification> : NotificationHandlerWrapper
     where TNotification : INotification
 {
-    private static readonly ConcurrentDictionary<Type, int> OrderCache = new();
+    // null = the concrete handler class has no [HandlerOrder] (distinct from any int, including 0 and int.MaxValue).
+    private static readonly ConcurrentDictionary<Type, int?> OrderCache = new();
 
     public override Task Handle(
         INotification notification,
@@ -161,15 +160,17 @@ internal sealed class NotificationHandlerWrapperImplementation<TNotification> : 
         Func<IEnumerable<NotificationHandlerExecutor>, INotification, CancellationToken, Task> publish,
         CancellationToken cancellationToken)
     {
-        // OrderBy is stable: handlers with equal order keep registration order.
+        // Sort key: ordered handlers first by Order, then unordered ones. OrderBy is stable, so ties keep
+        // registration order.
         var handlers = serviceProvider
             .GetServices<INotificationHandler<TNotification>>()
             .Select(h => new NotificationHandlerExecutor(
                 (n, ct) => h.Handle((TNotification)n, ct),
                 OrderCache.GetOrAdd(
                     h.GetType(),
-                    static type => type.GetCustomAttribute<HandlerOrderAttribute>()?.Order ?? int.MaxValue)))
-            .OrderBy(e => e.Order)
+                    static type => type.GetCustomAttribute<HandlerOrderAttribute>(inherit: false)?.Order)))
+            .OrderBy(e => e.Order.HasValue ? 0 : 1)
+            .ThenBy(e => e.Order ?? 0)
             .ToList();
 
         return publish(handlers, notification, cancellationToken);
@@ -178,9 +179,10 @@ internal sealed class NotificationHandlerWrapperImplementation<TNotification> : 
 
 internal sealed class NotificationHandlerExecutor(
     Func<INotification, CancellationToken, Task> handlerCallback,
-    int order = int.MaxValue)
+    int? order = null)
 {
     public Func<INotification, CancellationToken, Task> HandlerCallback { get; } = handlerCallback;
 
-    public int Order { get; } = order;
+    /// <summary>The handler's [HandlerOrder] value, or null when the attribute is absent.</summary>
+    public int? Order { get; } = order;
 }
