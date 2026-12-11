@@ -45,3 +45,26 @@ public sealed class WithinAssemblyAlphaDeclaredSecond : INotificationHandler<Wit
         return Task.CompletedTask;
     }
 }
+
+public sealed record ModuleOrderNote(List<string> Log) : INotification;
+
+// Orders 3 and 1 live here, order 2 lives in the Alpha assembly, and 3 is declared before 1.
+[HandlerOrder(3)]
+public sealed class ZetaOrder3DeclaredFirst : INotificationHandler<ModuleOrderNote>
+{
+    public Task Handle(ModuleOrderNote notification, CancellationToken cancellationToken)
+    {
+        notification.Log.Add("zeta:3");
+        return Task.CompletedTask;
+    }
+}
+
+[HandlerOrder(1)]
+public sealed class ZetaOrder1DeclaredSecond : INotificationHandler<ModuleOrderNote>
+{
+    public Task Handle(ModuleOrderNote notification, CancellationToken cancellationToken)
+    {
+        notification.Log.Add("zeta:1");
+        return Task.CompletedTask;
+    }
+}
