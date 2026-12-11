@@ -418,34 +418,21 @@ Figures from the in-repo BenchmarkDotNet project; re-run after upgrades for curr
 
 ---
 
-## CI / CD
+## CI and releases
 
 | Workflow | Trigger | What it does |
 |----------|---------|--------------|
 | [CI](.github/workflows/ci.yml) | Push / PR to `main` | Restore, build, test (net8/9/10), pack (Ubuntu + Windows) |
-| [CD](.github/workflows/cd.yml) | Tag `v*.*.*`, GitHub Release, or manual | Test, pack, publish to NuGet.org, attach assets to the GitHub Release |
 
-### Publish a release
+Releases are published to NuGet.org manually (there is no CD workflow):
 
 ```bash
-# 1. Bump Version in SamSoft.Mediator.CQRS.csproj (optional if CD overrides from tag)
-# 2. Commit, then tag and push:
-git tag v1.6.0
-git push origin v1.6.0
+# 1. Bump Version, AssemblyVersion and FileVersion in SamSoft.Mediator.CQRS.csproj and the README version line
+# 2. Pack from the merged commit on main:
+dotnet pack SamSoft.Mediator.CQRS/SamSoft.Mediator.CQRS.csproj -c Release --output artifacts -p:GeneratePackageOnBuild=false
+# 3. Push:
+dotnet nuget push artifacts/SamSoft.Mediator.CQRS.<version>.nupkg --api-key <key> --source https://api.nuget.org/v3/index.json
 ```
-
-### One-time NuGet setup (Trusted Publishing)
-
-1. On [nuget.org](https://www.nuget.org/) → account → **Trusted Publishing**, add a policy:
-   - Repository owner: `hakimsameh`
-   - Repository: `SamSoft.Mediator.CQRS`
-   - Workflow file: `cd.yml`
-2. In GitHub → **Settings → Secrets and variables → Actions**, add:
-   - `NUGET_USER` — your nuget.org **username** (profile name, not email)
-
-Alternatively, set `NUGET_API_KEY` (classic API key). CD uses Trusted Publishing when available, then falls back to `NUGET_API_KEY`.
-
-Manual dry-run (pack only): Actions → **CD** → **Run workflow** → leave **dry_run** checked.
 
 ---
 

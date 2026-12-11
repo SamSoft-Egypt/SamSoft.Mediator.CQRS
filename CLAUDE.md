@@ -20,7 +20,7 @@ dotnet pack SamSoft.Mediator.CQRS/SamSoft.Mediator.CQRS.csproj -c Release --outp
 
 Other projects: `...Benchmark` (BenchmarkDotNet vs MediatR), `...ConsoleAppDemo`, and `...Tests.DuplicateHandlers` (a separate assembly containing two handlers for one request, used to test that registration throws).
 
-Version is set in `SamSoft.Mediator.CQRS.csproj` (`Version`, `AssemblyVersion`, `FileVersion`) and mirrored in the README "Current version" line. CD (`.github/workflows/cd.yml`) publishes to NuGet on `v*.*.*` tags.
+Version is set in `SamSoft.Mediator.CQRS.csproj` (`Version`, `AssemblyVersion`, `FileVersion`) and mirrored in the README "Current version" line. There is no CD workflow: releases are packed and pushed to NuGet manually.
 
 ## Architecture
 

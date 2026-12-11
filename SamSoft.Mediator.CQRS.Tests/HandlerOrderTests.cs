@@ -565,6 +565,26 @@ public class HandlerOrderTests
         }
     }
 
+    [Theory]
+    [InlineData(NotificationPublishStrategy.Sequential, true)]
+    [InlineData(NotificationPublishStrategy.Sequential, false)]
+    [InlineData(NotificationPublishStrategy.Parallel, true)]
+    [InlineData(NotificationPublishStrategy.Parallel, false)]
+    public async Task DifferentOrders_AcrossAssemblies_RunByOrder_NotByAssemblyRegistrationOrder(
+        NotificationPublishStrategy strategy, bool zetaFirst)
+    {
+        var zeta = typeof(ModuleOrderNote).Assembly;
+        var alpha = typeof(AlphaOrder2Handler).Assembly;
+
+        await using var sp = Build(strategy,
+            configure: o => o.RegisterServicesFromAssemblies(zetaFirst ? [zeta, alpha] : [alpha, zeta]));
+
+        var note = new ModuleOrderNote([]);
+        await Publish(sp, note, TestCancel.Token);
+
+        Assert.Equal(["zeta:1", "alpha:2", "zeta:3"], note.Log);
+    }
+
     [Fact]
     public async Task WithinAnAssembly_UnorderedHandlers_FollowDeclarationOrder_NotTypeName()
     {

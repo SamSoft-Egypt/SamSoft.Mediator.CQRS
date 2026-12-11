@@ -21,3 +21,13 @@ public sealed class ZzzAlphaAssemblyUnorderedHandler : INotificationHandler<Cros
         return Task.CompletedTask;
     }
 }
+
+[HandlerOrder(2)]
+public sealed class AlphaOrder2Handler : INotificationHandler<ModuleOrderNote>
+{
+    public Task Handle(ModuleOrderNote notification, CancellationToken cancellationToken)
+    {
+        notification.Log.Add("alpha:2");
+        return Task.CompletedTask;
+    }
+}
