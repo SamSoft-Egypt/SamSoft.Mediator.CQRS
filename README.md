@@ -2,7 +2,7 @@
 
 A high-performance .NET CQRS mediator inspired by MediatR, with Result-typed commands/queries, pipeline behaviors, and Microsoft.Extensions.DependencyInjection integration.
 
-**Current version:** 1.6.4 · **Targets:** `net8.0;net9.0;net10.0` · **License:** MIT
+**Current version:** 1.7.0 · **Targets:** `net8.0;net9.0;net10.0` · **License:** MIT
 
 ---
 
@@ -14,6 +14,26 @@ A high-performance .NET CQRS mediator inspired by MediatR, with Result-typed com
 - Notification publish strategies: **Parallel** (default) and **Sequential**
 - Configurable mediator lifetime (`Scoped` by default)
 - Cached request wrappers for low-overhead dispatch
+- Ordered notification handlers with `[HandlerOrder]`
+
+---
+
+## How it compares to MediatR
+
+| | SamSoft.Mediator.CQRS | MediatR |
+|---|---|---|
+| License | MIT | See MediatR's current license terms |
+| Request model | Separate `ICommand`, `ICommand<T>`, `IQuery<T>` | Single `IRequest<T>` |
+| Handler result | `Result` / `Result<T>` (from `SamSoft.Common`) | Whatever you return |
+| Validation | Built-in FluentValidation behavior; returns `Result.Failure`, never throws | Write your own behavior |
+| Timeout / logging | Built-in, opt-in behaviors | Write your own behavior |
+| Pre/post processors | Yes | Yes |
+| Notification strategies | Parallel or Sequential, per type via attribute | Foreach or `Task.WhenAll` publisher |
+| Notification handler ordering | `[HandlerOrder]` | Not built in |
+| Streaming (`IStreamRequest`) | Not yet (see [ROADMAP](ROADMAP.md)) | Yes |
+| Exception handlers/actions | Not yet (see [ROADMAP](ROADMAP.md)) | Yes |
+
+The one trade-off to know up front: handlers return `Result` from the `SamSoft.Common` package, so that package becomes a dependency of your handlers and API layer.
 
 ---
 
@@ -194,6 +214,21 @@ options.DefaultNotificationPublishStrategy = NotificationPublishStrategy.Sequent
 public sealed class FanOutEvent : INotification;
 ```
 
+### Ordering notification handlers
+
+When one handler depends on another having finished, mark handlers with `[HandlerOrder(n)]`. Lower values run first; handlers without the attribute run last, in registration order.
+
+```csharp
+[HandlerOrder(1)]
+internal sealed class SaveAuditHandler : INotificationHandler<OrderPlaced> { /* ... */ }
+
+[HandlerOrder(2)] // starts only after SaveAuditHandler has completed
+internal sealed class SendEmailHandler : INotificationHandler<OrderPlaced> { /* ... */ }
+```
+
+- `Sequential`: handlers run one at a time in order.
+- `Parallel`: handlers sharing the same order run concurrently; each order group starts only after the previous group succeeds. If a group fails, later groups do not run.
+
 ---
 
 ## Pipeline behaviors (custom)
@@ -286,12 +321,84 @@ app.MapPost("/users", async (CreateUserCommand cmd, ISender sender, Cancellation
 
 ---
 
+## Migrating from MediatR
+
+The concepts map one-to-one; the main change is that handlers return a `Result`.
+
+| MediatR | SamSoft.Mediator.CQRS |
+|---------|-----------------------|
+| `IRequest<T>` that changes state | `ICommand<T>` (or `ICommand` when there is no value) |
+| `IRequest<T>` that only reads | `IQuery<T>` |
+| `IRequestHandler<TReq, T>` | `ICommandHandler<TCmd, T>` / `IQueryHandler<TQuery, T>` |
+| Handler returns `T` | Handler returns `Result<T>` |
+| `IMediator` / `ISender` / `IPublisher` | Same names (`SamSoft.Mediator.CQRS.Abstractions`) |
+| `INotification` / `INotificationHandler<T>` | Same names, same shape |
+| `IPipelineBehavior<,>` with `RequestHandlerDelegate<T> next` | `IPipelineBehavior<,>` with `HandlerDelegate<T> next`; call `next(cancellationToken)` |
+| `IRequestPreProcessor<>` / `IRequestPostProcessor<,>` | Same names |
+| `services.AddMediatR(cfg => ...)` | `services.AddMediatorService(options => ...)` |
+| `cfg.RegisterServicesFromAssembly(asm)` | `options.RegisterServicesFromAssembly(asm)` |
+| `cfg.AddOpenBehavior(typeof(B<,>))` | `options.AddOpenBehavior(typeof(B<,>))` |
+| Validation behavior you wrote | `options.RegisterValidationBehavior = true` |
+
+**Before (MediatR)**
+
+```csharp
+public record CreateUser(string Name) : IRequest<Guid>;
+
+public class CreateUserHandler : IRequestHandler<CreateUser, Guid>
+{
+    public Task<Guid> Handle(CreateUser request, CancellationToken ct)
+        => Task.FromResult(Guid.NewGuid());
+}
+
+services.AddMediatR(cfg => cfg.RegisterServicesFromAssemblyContaining<CreateUserHandler>());
+```
+
+**After (SamSoft.Mediator.CQRS)**
+
+```csharp
+public record CreateUser(string Name) : ICommand<Guid>;
+
+public class CreateUserHandler : ICommandHandler<CreateUser, Guid>
+{
+    public Task<Result<Guid>> Handle(CreateUser command, CancellationToken ct)
+        => Task.FromResult(Result.Success(Guid.NewGuid()));
+}
+
+services.AddMediatorService(o => o.RegisterServicesFromAssembly(typeof(CreateUserHandler).Assembly));
+```
+
+Calling code changes from "catch exceptions" to "check the result":
+
+```csharp
+var result = await sender.Send(new CreateUser("Sam"), ct);
+if (result.IsFailure) { /* result.Error.Code / Message */ }
+var id = result.Value;
+```
+
+**Things to check when migrating**
+
+- Pick `ICommand<T>` or `IQuery<T>` for each request; validation applies to both.
+- Handlers that threw exceptions for expected failures should return `Result.Failure(...)` instead.
+- Behaviors: the `next` delegate takes a `CancellationToken`.
+- Notification publishing defaults to `Parallel`; set `DefaultNotificationPublishStrategy = Sequential` to match MediatR's default sequential behavior.
+- Not available yet: `IStreamRequest` and `IRequestExceptionHandler` equivalents (see [ROADMAP](ROADMAP.md)).
+
+---
+
 ## Benchmarks
 
-| Method | Mean | Allocated |
-|--------|------|-----------|
-| SamSoft_Send_Command | ~390 ns | ~376 B |
-| MediatR_Send_Command | ~424 ns | ~336 B |
+BenchmarkDotNet 0.15.8, .NET 10.0.16, X64 RyuJIT (AVX2), default job. Both libraries use record requests, a Transient mediator, and sequential notification publishing. MediatR 12.5.0 is the baseline.
+
+| Scenario | MediatR | SamSoft | Ratio | Allocated (MediatR → SamSoft) |
+|----------|---------|---------|-------|-------------------------------|
+| `Send` (bare) | 364.8 ns | 360.4 ns | 0.99 | 272 B → 304 B |
+| `Send` + one pass-through behavior | 473.7 ns* | 750.9 ns | 1.74* | 512 B → 640 B |
+| `Publish` (2 handlers) | 612.4 ns | 1,174.5 ns | 1.92 | 464 B → 888 B |
+
+\* The MediatR behavior run was bimodal (high variance), so treat that ratio as indicative only.
+
+**Reading the results honestly:** a bare `Send` is on par with MediatR. Pipeline behaviors and notification publishing currently cost more than MediatR in time and allocations, which is where optimization work is planned. SamSoft's `Send` also does extra work by design (it returns a `Result`). Run the project yourself: `dotnet run -c Release --project SamSoft.Mediator.CQRS.Benchmark`.
 
 Figures from the in-repo BenchmarkDotNet project; re-run after upgrades for current numbers.
 

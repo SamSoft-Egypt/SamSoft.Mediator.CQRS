@@ -60,6 +60,19 @@ internal sealed class StrategyAwareNotificationPublisher(NotificationPublishStra
     {
         cancellationToken.ThrowIfCancellationRequested();
 
+        // Handlers arrive sorted by order; run each same-order group in parallel, groups one after another.
+        foreach (var group in handlerExecutors.GroupBy(h => h.Order))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await PublishGroupParallelAsync(group, notification, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task PublishGroupParallelAsync(
+        IEnumerable<NotificationHandlerExecutor> handlerExecutors,
+        INotification notification,
+        CancellationToken cancellationToken)
+    {
         var tasks = new List<Task>();
         foreach (var handler in handlerExecutors)
         {
@@ -140,21 +153,34 @@ internal abstract class NotificationHandlerWrapper
 internal sealed class NotificationHandlerWrapperImplementation<TNotification> : NotificationHandlerWrapper
     where TNotification : INotification
 {
+    private static readonly ConcurrentDictionary<Type, int> OrderCache = new();
+
     public override Task Handle(
         INotification notification,
         IServiceProvider serviceProvider,
         Func<IEnumerable<NotificationHandlerExecutor>, INotification, CancellationToken, Task> publish,
         CancellationToken cancellationToken)
     {
+        // OrderBy is stable: handlers with equal order keep registration order.
         var handlers = serviceProvider
             .GetServices<INotificationHandler<TNotification>>()
-            .Select(h => new NotificationHandlerExecutor((n, ct) => h.Handle((TNotification)n, ct)));
+            .Select(h => new NotificationHandlerExecutor(
+                (n, ct) => h.Handle((TNotification)n, ct),
+                OrderCache.GetOrAdd(
+                    h.GetType(),
+                    static type => type.GetCustomAttribute<HandlerOrderAttribute>()?.Order ?? int.MaxValue)))
+            .OrderBy(e => e.Order)
+            .ToList();
 
         return publish(handlers, notification, cancellationToken);
     }
 }
 
-internal sealed class NotificationHandlerExecutor(Func<INotification, CancellationToken, Task> handlerCallback)
+internal sealed class NotificationHandlerExecutor(
+    Func<INotification, CancellationToken, Task> handlerCallback,
+    int order = int.MaxValue)
 {
     public Func<INotification, CancellationToken, Task> HandlerCallback { get; } = handlerCallback;
+
+    public int Order { get; } = order;
 }
