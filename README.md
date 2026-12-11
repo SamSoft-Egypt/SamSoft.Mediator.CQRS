@@ -2,7 +2,7 @@
 
 A high-performance .NET CQRS mediator inspired by MediatR, with Result-typed commands/queries, pipeline behaviors, and Microsoft.Extensions.DependencyInjection integration.
 
-**Current version:** 1.7.1 · **Targets:** `net8.0;net9.0;net10.0` · **License:** MIT
+**Current version:** 1.7.2 · **Targets:** `net8.0;net9.0;net10.0` · **License:** MIT
 
 ---
 
