@@ -313,6 +313,57 @@ file sealed class MiddleSecond : INotificationHandler<InheritNote>
     }
 }
 
+// --- Handler cancels a token of its own (for example a private timeout) ---
+
+file sealed record OwnTokenNote(Probe Probe, CancellationTokenSource Own) : INotification;
+
+[HandlerOrder(1)]
+file sealed class OwnTokenTimesOut : INotificationHandler<OwnTokenNote>
+{
+    public async Task Handle(OwnTokenNote n, CancellationToken ct)
+    {
+        await n.Own.CancelAsync();
+        await Task.Delay(Timeout.Infinite, n.Own.Token); // throws OCE for a token that is not the group token
+    }
+}
+
+[HandlerOrder(1)]
+file sealed class OwnTokenSibling : INotificationHandler<OwnTokenNote>
+{
+    public async Task Handle(OwnTokenNote n, CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            n.Probe.Add("sibling-canceled");
+            throw;
+        }
+    }
+}
+
+[HandlerOrder(1)]
+file sealed class OwnTokenAlsoFaults : INotificationHandler<OwnTokenNote>
+{
+    public async Task Handle(OwnTokenNote n, CancellationToken ct)
+    {
+        await Task.Yield();
+        throw new InvalidOperationException("also faulted");
+    }
+}
+
+[HandlerOrder(2)]
+file sealed class OwnTokenNextGroup : INotificationHandler<OwnTokenNote>
+{
+    public Task Handle(OwnTokenNote n, CancellationToken ct)
+    {
+        n.Probe.Add("next-group");
+        return Task.CompletedTask;
+    }
+}
+
 [Collection(nameof(NonParallelCollection))]
 public class HandlerOrderTests
 {
@@ -538,5 +589,47 @@ public class HandlerOrderTests
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
             await Publish(sp, new FailNote(new Probe()), TestCancel.Token));
         Assert.Equal("first failed", ex.Message);
+    }
+
+    [Fact]
+    public async Task Parallel_HandlerOwnCancellation_IsAFault_CancelsSiblings_AndKeepsItsToken()
+    {
+        await using var sp = Build(NotificationPublishStrategy.Parallel, s =>
+        {
+            s.AddTransient<INotificationHandler<OwnTokenNote>, OwnTokenNextGroup>();
+            s.AddTransient<INotificationHandler<OwnTokenNote>, OwnTokenSibling>();
+            s.AddTransient<INotificationHandler<OwnTokenNote>, OwnTokenTimesOut>();
+        });
+
+        using var own = new CancellationTokenSource();
+        var note = new OwnTokenNote(new Probe(), own);
+        var ex = await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await Publish(sp, note, TestCancel.Token));
+
+        // The handler's own exception propagates (not a new OCE on the caller's token); the caller never cancelled.
+        Assert.Equal(own.Token, ex.CancellationToken);
+        Assert.NotEqual(TestCancel.Token, ex.CancellationToken);
+        Assert.Equal(["sibling-canceled"], note.Probe.Log);
+    }
+
+    [Fact]
+    public async Task Parallel_HandlerOwnCancellation_IsReportedWithOtherFaults()
+    {
+        await using var sp = Build(NotificationPublishStrategy.Parallel, s =>
+        {
+            s.AddTransient<INotificationHandler<OwnTokenNote>, OwnTokenTimesOut>();
+            s.AddTransient<INotificationHandler<OwnTokenNote>, OwnTokenAlsoFaults>();
+            s.AddTransient<INotificationHandler<OwnTokenNote>, OwnTokenNextGroup>();
+        });
+
+        using var own = new CancellationTokenSource();
+        var note = new OwnTokenNote(new Probe(), own);
+        var ex = await Assert.ThrowsAsync<AggregateException>(async () =>
+            await Publish(sp, note, TestCancel.Token));
+
+        Assert.Equal(2, ex.InnerExceptions.Count);
+        Assert.Contains(ex.InnerExceptions, e => e is OperationCanceledException oce && oce.CancellationToken == own.Token);
+        Assert.Contains(ex.InnerExceptions, e => e is InvalidOperationException { Message: "also faulted" });
+        Assert.Empty(note.Probe.Log);
     }
 }

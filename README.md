@@ -241,7 +241,7 @@ internal sealed class SendEmailHandler : INotificationHandler<OrderPlaced> { /* 
 
 **Where the attribute is read.** From the concrete class registered as `INotificationHandler<T>`. `[HandlerOrder]` is not inherited, so a derived handler does not take its base class's order. A class that handles two notification types has the same order for both; prefer one notification type per handler class.
 
-> **Shared database context:** if your handlers share one database context (for example one `DbContext` instance), set `NotificationPublishStrategy.Sequential` (default or per notification). Parallel handlers in the same order group run concurrently and such contexts are not thread-safe. The package default remains `Parallel`.
+> **Shared database context:** if your handlers share one database context (for example one `DbContext` instance), set `NotificationPublishStrategy.Sequential` (as the app default, or on that notification). Parallel handlers in the same order group run concurrently and such contexts are not thread-safe. The package default remains `Parallel`.
 
 ---
 

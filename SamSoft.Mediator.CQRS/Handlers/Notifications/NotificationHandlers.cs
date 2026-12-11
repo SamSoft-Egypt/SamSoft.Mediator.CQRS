@@ -75,11 +75,12 @@ internal sealed class StrategyAwareNotificationPublisher(NotificationPublishStra
     {
         // Handlers in the group share a linked token: the first fault cancels the siblings.
         using var groupCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var faults = new ConcurrentQueue<Exception>();
         var tasks = new List<Task>();
         foreach (var handler in handlerExecutors)
         {
             // InvokeHandler captures synchronous throws so earlier handlers are still awaited and aggregated.
-            tasks.Add(InvokeHandler(handler, notification, groupCts));
+            tasks.Add(InvokeHandler(handler, notification, groupCts, faults));
         }
 
         if (tasks.Count == 0)
@@ -89,21 +90,10 @@ internal sealed class StrategyAwareNotificationPublisher(NotificationPublishStra
 
         await Task.WhenAll(tasks).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 
-        var errors = new List<Exception>();
-        var canceled = false;
-
-        foreach (var task in tasks)
-        {
-            if (task.IsFaulted)
-            {
-                errors.Add(task.Exception!.GetBaseException());
-            }
-            else if (task.IsCanceled)
-            {
-                canceled = true;
-            }
-        }
-
+        // Faults include any exception that is not cancellation of the group token, so a handler's own
+        // OperationCanceledException (for example its private timeout) is reported, not swallowed.
+        // Siblings canceled by the group token are a consequence of the faults, not extra errors.
+        var errors = faults.ToList();
         if (errors.Count == 1)
         {
             throw errors[0];
@@ -111,13 +101,13 @@ internal sealed class StrategyAwareNotificationPublisher(NotificationPublishStra
 
         if (errors.Count > 1)
         {
-            // Siblings canceled by the group token are a consequence of the faults, not extra errors.
             throw new AggregateException(errors);
         }
 
-        if (canceled)
+        // No faults: the only remaining cause is cancellation of the caller's token.
+        cancellationToken.ThrowIfCancellationRequested();
+        if (tasks.Any(static t => t.IsCanceled))
         {
-            cancellationToken.ThrowIfCancellationRequested();
             throw new OperationCanceledException(cancellationToken);
         }
     }
@@ -125,16 +115,24 @@ internal sealed class StrategyAwareNotificationPublisher(NotificationPublishStra
     private static async Task InvokeHandler(
         NotificationHandlerExecutor handler,
         INotification notification,
-        CancellationTokenSource groupCts)
+        CancellationTokenSource groupCts,
+        ConcurrentQueue<Exception> faults)
     {
         try
         {
             await handler.HandlerCallback(notification, groupCts.Token).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException ex)
+            when (groupCts.IsCancellationRequested && ex.CancellationToken == groupCts.Token)
         {
-            await groupCts.CancelAsync().ConfigureAwait(false);
+            // Genuine cancellation of the group token (caller cancelled, or a sibling faulted).
             throw;
+        }
+        catch (Exception ex)
+        {
+            // Any other exception, including a foreign OperationCanceledException, is a fault.
+            faults.Enqueue(ex);
+            await groupCts.CancelAsync().ConfigureAwait(false);
         }
     }
 }
