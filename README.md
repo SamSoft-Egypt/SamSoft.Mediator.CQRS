@@ -2,7 +2,7 @@
 
 A high-performance .NET CQRS mediator inspired by MediatR, with Result-typed commands/queries, pipeline behaviors, and Microsoft.Extensions.DependencyInjection integration.
 
-**Current version:** 1.7.0 · **Targets:** `net8.0;net9.0;net10.0` · **License:** MIT
+**Current version:** 1.7.1 · **Targets:** `net8.0;net9.0;net10.0` · **License:** MIT
 
 ---
 
@@ -226,8 +226,22 @@ internal sealed class SaveAuditHandler : INotificationHandler<OrderPlaced> { /* 
 internal sealed class SendEmailHandler : INotificationHandler<OrderPlaced> { /* ... */ }
 ```
 
-- `Sequential`: handlers run one at a time in order.
-- `Parallel`: handlers sharing the same order run concurrently; each order group starts only after the previous group succeeds. If a group fails, later groups do not run.
+**Sort key** (per notification type, ascending):
+
+1. Handlers with `[HandlerOrder]`, by `Order`. Any `int` is valid; `0` and negative values are normal orders, and `int.MaxValue` still runs before unordered handlers.
+2. Handlers without the attribute, after every ordered handler. A missing attribute means "no order"; it is not the same as `0`.
+3. **Tie-break:** within the same position, registration order. That is the assembly list passed to `RegisterServicesFromAssemblies` (in the order given), then the types of each assembly in declaration order (compiler metadata order, stable for a given build). Class, namespace and file names are never used. Duplicate order values form one group and are not an error.
+
+**Publish strategy and order compose.** `[NotificationPublishStrategy]` on the notification picks Parallel or Sequential; `[HandlerOrder]` on the handler picks the group. The default stays `Parallel`.
+
+- `Sequential`: one handler at a time; the next starts only after the current one completed. Handlers sharing an order run in registration order.
+- `Parallel`: handlers sharing an order run concurrently, and the unordered handlers form one trailing group that also runs concurrently. The next group starts only after every handler in the current group has completed successfully.
+- **Failure:** if a handler throws, later groups do not start. Under `Parallel`, the other handlers in the failing group are cancelled through the token they receive, the mediator waits for them, and the faults of that group are surfaced together: one fault is rethrown as itself (the same as Sequential and `await Task.WhenAll`), two or more arrive as one `AggregateException`. Earlier groups have already finished and are **not** rolled back; if you need one transaction, wrap the `Publish` call yourself.
+- **Cancellation:** the caller's `CancellationToken` is checked before each handler (Sequential) and each group (Parallel); cancellation surfaces as `OperationCanceledException`.
+
+**Where the attribute is read.** From the concrete class registered as `INotificationHandler<T>`. `[HandlerOrder]` is not inherited, so a derived handler does not take its base class's order. A class that handles two notification types has the same order for both; prefer one notification type per handler class.
+
+> **Shared database context:** if your handlers share one database context (for example one `DbContext` instance), set `NotificationPublishStrategy.Sequential` (as the app default, or on that notification). Parallel handlers in the same order group run concurrently and such contexts are not thread-safe. The package default remains `Parallel`.
 
 ---
 

@@ -90,16 +90,24 @@ public class NotificationAdvancedTests
     public async Task Parallel_SurfacesCancellation_WhenHandlersCanceled()
     {
         var publisher = new StrategyAwareNotificationPublisher(NotificationPublishStrategy.Parallel);
-        var canceled = new CancellationToken(canceled: true);
+        using var callerCts = new CancellationTokenSource();
+
+        // The caller cancels while handlers run; each handler honors the token it was given.
+        Task CancelCallerThenHonorToken(INotification _, CancellationToken ct)
+        {
+            callerCts.Cancel();
+            return Task.FromCanceled(ct);
+        }
 
         var executors = new[]
         {
-            new NotificationHandlerExecutor((_, _) => Task.FromCanceled(canceled)),
-            new NotificationHandlerExecutor((_, _) => Task.FromCanceled(canceled))
+            new NotificationHandlerExecutor(CancelCallerThenHonorToken),
+            new NotificationHandlerExecutor(CancelCallerThenHonorToken)
         };
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
-            await publisher.Publish(executors, new EmptyNotification(), CancellationToken.None));
+        var ex = await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await publisher.Publish(executors, new EmptyNotification(), callerCts.Token));
+        Assert.Equal(callerCts.Token, ex.CancellationToken);
     }
 
     [Fact]
